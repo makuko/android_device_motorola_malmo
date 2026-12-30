@@ -81,6 +81,19 @@
     <integer name="config_defaultRefreshRate">0</integer>
     <integer name="config_defaultPeakRefreshRate">120</integer>
 
+    <!-- Same values as stock. The panel looks slightly different at each refresh rate, which
+         shows as a flicker when switching at low brightness. So hold 90 Hz there: if the
+         brightness is at most 77/255 in up to 70 lux, or at most 62/255 in any light. -->
+    <integer-array name="config_brightnessThresholdsOfPeakRefreshRate">
+        <item>77</item>
+        <item>62</item>
+    </integer-array>
+    <integer-array name="config_ambientThresholdsOfPeakRefreshRate">
+        <item>70</item>
+        <item>-1</item>
+    </integer-array>
+    <integer name="config_defaultRefreshRateInZone">90</integer>
+
     <!-- Biometrics (optical UDFPS): HAL is AIDL (IFingerprint/default), so do not override config_biometric_sensors -->
     <bool name="config_screen_off_udfps_enabled">true</bool>
     <bool name="config_screen_off_udfps_default_on">true</bool>
