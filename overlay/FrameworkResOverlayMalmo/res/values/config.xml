@@ -26,31 +26,54 @@
         <item>20000</item>
         <item>30000</item>
     </integer-array>
+    <!-- Motorola's own curve for this phone, from the stock vendor overlay (framework-res__auto_generated_rro_vendor.apk). -->
     <array name="config_autoBrightnessDisplayValuesNits">
-        <item>5.0</item>
+        <item>3.0</item>
+        <item>7.0</item>
         <item>10.0</item>
-        <item>18.0</item>
-        <item>30.0</item>
-        <item>50.0</item>
-        <item>80.0</item>
-        <item>130.0</item>
-        <item>220.0</item>
-        <item>340.0</item>
-        <item>450.0</item>
-        <item>560.0</item>
-        <item>660.0</item>
-        <item>740.0</item>
-        <item>800.0</item>
+        <item>24.0</item>
+        <item>64.0</item>
+        <item>82.0</item>
+        <item>90.0</item>
+        <item>105.0</item>
+        <item>192.0</item>
+        <item>412.0</item>
+        <item>500.0</item>
+        <item>700.0</item>
+        <item>1000.0</item>
+        <item>1200.0</item>
     </array>
     <integer-array name="config_screenBrightnessBacklight">
-        <item>0</item>
-        <item>158</item>
+        <item>9</item>
+        <item>26</item>
+        <item>34</item>
+        <item>52</item>
+        <item>85</item>
+        <item>95</item>
+        <item>100</item>
+        <item>107</item>
+        <item>141</item>
+        <item>200</item>
+        <item>219</item>
+        <item>229</item>
+        <item>245</item>
         <item>255</item>
     </integer-array>
     <array name="config_screenBrightnessNits">
-        <item>2.0</item>
+        <item>3.0</item>
+        <item>7.0</item>
+        <item>10.0</item>
+        <item>24.0</item>
+        <item>64.0</item>
+        <item>82.0</item>
+        <item>90.0</item>
+        <item>105.0</item>
+        <item>192.0</item>
+        <item>412.0</item>
         <item>500.0</item>
-        <item>800.0</item>
+        <item>700.0</item>
+        <item>1000.0</item>
+        <item>1200.0</item>
     </array>
     <string name="config_mms_user_agent" translatable="false">Android-Mms/2.0</string>
     <string name="config_mms_user_agent_profile_url" translatable="false">http://www.google.com/oha/rdf/ua-profile-kila.xml</string>
