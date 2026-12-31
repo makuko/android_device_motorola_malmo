@@ -45,9 +45,15 @@ static const Band kEqBands[] = {
  */
 static const int kWidth = 50;
 
+/*
+ * Step 4: virtual bass, 0 (off) to 100. The ear hears a deep note even when only its overtones are
+ * there, so this adds overtones of the bass that the speakers cannot play.
+ */
+static const int kBass = 50;
+
 /* Makes up for the level lost to the cuts above. */
 static const float kGainDb = 3.0f;
 
-/* Step 4: peaks never get louder than this. */
+/* Step 5: peaks never get louder than this. */
 static const float kLimitDb = -1.0f;
 static const float kLimitReleaseMs = 80.0f;

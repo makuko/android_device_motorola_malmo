@@ -10,6 +10,8 @@
  *   0: everything (default)   1: off   2: without the matching of the two speakers
  * To try another stereo width (0 to 100, -1 for the built-in value) while the phone is sideways:
  *   adb shell setprop debug.speakertune.width <n>
+ * The same for the virtual bass, in any position:
+ *   adb shell setprop debug.speakertune.bass <n>
  */
 
 #pragma once
@@ -33,6 +35,8 @@ constexpr size_t kChannels = 2;
 constexpr uint32_t kSampleRate = 48000;
 constexpr float kFadeMs = 5.0f;
 constexpr float kLookaheadMs = 1.5f;
+/* Silence after a change, until the first sound has passed the limiter and the filters settled. */
+constexpr float kSettleMs = 5.0f;
 
 inline float dbToGain(float db) {
     return powf(10.0f, db / 20.0f);
@@ -56,6 +60,13 @@ struct Biquad {
         const double alpha = sin(w) / (2.0 * band.q);
         const double c = cos(w);
         set(1 + alpha * a, -2 * c, 1 - alpha * a, 1 + alpha / a, -2 * c, 1 - alpha / a);
+    }
+
+    void setLowPass(float hz, float q, float rate) {
+        const double w = 2.0 * M_PI * hz / rate;
+        const double alpha = sin(w) / (2.0 * q);
+        const double c = cos(w);
+        set((1 - c) / 2, 1 - c, (1 - c) / 2, 1 + alpha, -2 * c, 1 - alpha);
     }
 
     void setHighPass(float hz, float q, float rate) {
@@ -129,6 +140,90 @@ class Widener {
     size_t mPos = 0;
 };
 
+/* Adds overtones of the deep bass, which make the ear hear the missing notes themselves. */
+class VirtualBass {
+  public:
+    void configure(int amount, float rate) {
+        /* 50 adds the overtones 10 dB below the bass they stand for. */
+        mGain = 0.632f * std::clamp(amount, 0, 100) / 100.0f;
+        mRelease = expf(-1000.0f / (rate * 30.0f));
+        for (size_t i = 0; i < std::size(kRanges); i++) {
+            Range& r = mRanges[i];
+            r = Range();
+            r.filters[0].setHighPass(kRanges[i].low, 0.707f, rate);
+            r.filters[1].setLowPass(kRanges[i].high, 0.541f, rate);
+            r.filters[2].setLowPass(kRanges[i].high, 1.307f, rate);
+            /* All-pass that turns the middle of the range by 90 degrees. */
+            const float t = tanf((float)M_PI * sqrtf(kRanges[i].low * kRanges[i].high) / rate);
+            r.turn = (t - 1.0f) / (t + 1.0f);
+        }
+        /* Only where the speakers are able to play, and no rough edges from sudden attacks. */
+        mOutput[0] = Biquad();
+        mOutput[0].setHighPass(140.0f, 0.707f, rate);
+        mOutput[1] = Biquad();
+        mOutput[1].setLowPass(500.0f, 0.707f, rate);
+    }
+
+    /* Returns what has to be added to both channels. */
+    float run(const float* frame) {
+        if (mGain <= 0) return 0;
+        const float bass = 0.5f * (frame[0] + frame[1]);
+        float sum = 0;
+        for (size_t i = 0; i < std::size(kRanges); i++) {
+            Range& r = mRanges[i];
+            float x = bass;
+            for (auto& f : r.filters) x = f.run(x);
+
+            /* The current level of the note, from the wave and a copy turned by 90 degrees. */
+            const float turned = r.turn * x + r.state;
+            r.state = x - r.turn * turned;
+            r.level = std::max(sqrtf(x * x + turned * turned), r.level * mRelease);
+            if (r.level < 1e-5f) continue;
+
+            /* Chebyshev polynomials turn a full-scale sine into exactly one overtone each. */
+            const float u = std::clamp(x / r.level, -1.0f, 1.0f);
+            const float u2 = u * u;
+            const float h2 = 2 * u2 - 1;
+            const float h3 = u * (4 * u2 - 3);
+            const float h4 = 8 * u2 * (u2 - 1) + 1;
+            sum += r.level * (kRanges[i].h2 * h2 + kRanges[i].h3 * h3 + kRanges[i].h4 * h4);
+        }
+        for (auto& f : mOutput) sum = f.run(sum);
+        return sum * mGain;
+    }
+
+    void flush() {
+        for (Range& r : mRanges) {
+            for (auto& f : r.filters) f.flush();
+            if (!(fabsf(r.state) > 1e-15f)) r.state = 0;
+            if (!(r.level > 1e-15f)) r.level = 0;
+        }
+        for (auto& f : mOutput) f.flush();
+    }
+
+  private:
+    /* Two ranges, so that a bass drum and a bass guitar disturb each other less. */
+    static constexpr struct {
+        float low, high;    /* Hz */
+        float h2, h3, h4;   /* share of the second to fourth harmonic */
+    } kRanges[] = {
+            {35, 65, 0.0f, 0.7f, 0.7f},
+            {65, 115, 0.8f, 0.6f, 0.0f},
+    };
+
+    struct Range {
+        Biquad filters[3];
+        float turn = 0;
+        float state = 0;
+        float level = 0;
+    };
+
+    float mGain = 0;
+    float mRelease = 0;
+    Range mRanges[std::size(kRanges)];
+    Biquad mOutput[2];
+};
+
 /* Peak limiter for both channels together, so that the stereo image stays in place. */
 class Limiter {
   public:
@@ -193,10 +288,11 @@ struct State {
     bool match = true;
     bool swapped = false;
     int width = 0;
+    int bass = 0;
 
     bool operator==(const State& o) const {
         return active == o.active && match == o.match && swapped == o.swapped &&
-               width == o.width;
+               width == o.width && bass == o.bass;
     }
 };
 
@@ -215,8 +311,8 @@ class SpeakerTune {
     const int16_t* process(const int16_t* in, size_t frames, bool speaker) {
         if (!mStarted || mFramesToModeCheck <= frames) {
             mMode = property_get_int32("debug.speakertune.mode", 0);
-            const int width = property_get_int32("debug.speakertune.width", -1);
-            mWidth = width < 0 ? kWidth : std::min(width, 100);
+            mWidth = percent("debug.speakertune.width", kWidth);
+            mBass = percent("debug.speakertune.bass", kBass);
             mFramesToModeCheck = kSampleRate / 4;
         } else {
             mFramesToModeCheck -= frames;
@@ -225,6 +321,7 @@ class SpeakerTune {
         State target;
         target.active = speaker && mMode != 1;
         target.match = mMode != 2;
+        target.bass = mBass;
         const int rotation = sRotation.load(std::memory_order_relaxed);
         /* The stock HAL swaps the two channels at 270 degrees, after this correction. */
         target.swapped = rotation == 270;
@@ -245,7 +342,7 @@ class SpeakerTune {
             if (!(mState == target)) {
                 mFade -= kFadeStep;
                 if (mFade <= 0) {
-                    mFade = 0;
+                    mFade = -kSettleMs / kFadeMs;
                     apply(target);
                 }
             } else if (mFade < 1) {
@@ -253,11 +350,12 @@ class SpeakerTune {
             }
 
             for (size_t c = 0; c < kChannels; c++) {
-                const long y = lrintf(x[c] * mFade * 32768.0f);
+                const long y = lrintf(x[c] * std::max(0.0f, mFade) * 32768.0f);
                 mOut[i * kChannels + c] = std::clamp<long>(y, INT16_MIN, INT16_MAX);
             }
         }
         mWidener.flush();
+        mVirtualBass.flush();
         for (size_t c = 0; c < kChannels; c++) {
             for (auto& f : mLowCut[c]) f.flush();
             for (auto& f : mSpeaker[c]) f.flush();
@@ -269,8 +367,15 @@ class SpeakerTune {
   private:
     static constexpr float kFadeStep = 1000.0f / (kSampleRate * kFadeMs);
 
+    static int percent(const char* property, int builtIn) {
+        const int value = property_get_int32(property, -1);
+        return value < 0 ? builtIn : std::min(value, 100);
+    }
+
     void correct(float* x) {
+        const float bass = mVirtualBass.run(x);
         mWidener.run(x);
+        for (size_t c = 0; c < kChannels; c++) x[c] += bass;
         for (size_t c = 0; c < kChannels; c++) {
             float y = x[c] * mGain;
             for (auto& f : mLowCut[c]) y = f.run(y);
@@ -285,6 +390,7 @@ class SpeakerTune {
         mState = next;
         mGain = dbToGain(kGainDb);
         mWidener.configure(next.width, kSampleRate);
+        mVirtualBass.configure(next.bass, kSampleRate);
         for (size_t c = 0; c < kChannels; c++) {
             const size_t side = next.swapped ? 1 - c : c;
             mLowCut[c][0].setHighPass(kLowCutHz[side], 0.541f, kSampleRate);
@@ -307,11 +413,13 @@ class SpeakerTune {
     bool mStarted = false;
     int mMode = 0;
     int mWidth = 0;
+    int mBass = 0;
     size_t mFramesToModeCheck = 0;
     State mState;
     float mFade = 1;
     float mGain = 1;
     Widener mWidener;
+    VirtualBass mVirtualBass;
     Biquad mLowCut[kChannels][2];
     Biquad mSpeaker[kChannels][std::size(kSpeakerBands[0])];
     Biquad mEq[kChannels][std::size(kEqBands)];

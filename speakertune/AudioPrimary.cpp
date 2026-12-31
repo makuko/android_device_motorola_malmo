@@ -82,9 +82,9 @@ ssize_t streamWrite(audio_stream_out* out, const void* buffer, size_t bytes) {
                                              bytes / kFrameSize, stream->speaker);
     const State& state = stream->tune.state();
     if (!(state == stream->logged)) {
-        ALOGI("output %d: correction %s, matching %s, speakers %s, width %d",
+        ALOGI("output %d: correction %s, matching %s, speakers %s, width %d, bass %d",
               stream->handle, state.active ? "on" : "off", state.match ? "on" : "off",
-              state.swapped ? "swapped" : "normal", state.width);
+              state.swapped ? "swapped" : "normal", state.width, state.bass);
         stream->logged = state;
     }
     return stream->write(out, tuned, bytes);
