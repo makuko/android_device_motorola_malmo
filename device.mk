@@ -33,6 +33,7 @@ $(call soong_config_set_bool, android_hardware_audio, skip_speaker_layout_channe
 
 PRODUCT_PACKAGES += \
     android.hardware.soundtrigger@2.3-impl \
+    audio.primary.malmo \
     lib_bt_aptx \
     lib_bt_ble \
     lib_bt_bundle \
