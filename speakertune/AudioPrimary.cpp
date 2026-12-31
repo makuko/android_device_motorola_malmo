@@ -82,9 +82,9 @@ ssize_t streamWrite(audio_stream_out* out, const void* buffer, size_t bytes) {
                                              bytes / kFrameSize, stream->speaker);
     const State& state = stream->tune.state();
     if (!(state == stream->logged)) {
-        ALOGI("output %d: correction %s, matching %s, speakers %s", stream->handle,
-              state.active ? "on" : "off", state.match ? "on" : "off",
-              state.swapped ? "swapped" : "normal");
+        ALOGI("output %d: correction %s, matching %s, speakers %s, width %d",
+              stream->handle, state.active ? "on" : "off", state.match ? "on" : "off",
+              state.swapped ? "swapped" : "normal", state.width);
         stream->logged = state;
     }
     return stream->write(out, tuned, bytes);
@@ -164,11 +164,10 @@ int createAudioPatch(audio_hw_device* device, unsigned int numSources,
 int setParameters(audio_hw_device* device, const char* pairs) {
     const int ret = gStock.setParameters(device, pairs);
 
-    /* The stock HAL swaps the two channels at 270 degrees, after this correction. */
     static constexpr char kKey[] = "rotation=";
     for (const char* p = pairs; p != nullptr && *p != '\0';) {
         if (strncmp(p, kKey, sizeof(kKey) - 1) == 0) {
-            SpeakerTune::sSwapped = atoi(p + sizeof(kKey) - 1) == 270;
+            SpeakerTune::sRotation = atoi(p + sizeof(kKey) - 1);
         }
         p = strchr(p, ';');
         if (p != nullptr) p++;

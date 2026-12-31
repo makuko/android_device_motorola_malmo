@@ -38,9 +38,16 @@ static const Band kEqBands[] = {
         {10000, 0.9f, 0.0f},
 };
 
+/*
+ * Step 3: wider stereo while the phone is held sideways, 0 (off) to 100. Only the difference
+ * between the two channels is processed, so voices and everything else in the middle stay as they
+ * are.
+ */
+static const int kWidth = 50;
+
 /* Makes up for the level lost to the cuts above. */
 static const float kGainDb = 3.0f;
 
-/* Step 3: peaks never get louder than this. */
+/* Step 4: peaks never get louder than this. */
 static const float kLimitDb = -1.0f;
 static const float kLimitReleaseMs = 80.0f;

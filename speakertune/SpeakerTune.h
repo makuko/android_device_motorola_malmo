@@ -8,6 +8,8 @@
  *
  * To compare while something plays: adb shell setprop debug.speakertune.mode <n>
  *   0: everything (default)   1: off   2: without the matching of the two speakers
+ * To try another stereo width (0 to 100, -1 for the built-in value) while the phone is sideways:
+ *   adb shell setprop debug.speakertune.width <n>
  */
 
 #pragma once
@@ -78,6 +80,55 @@ struct Biquad {
     }
 };
 
+/*
+ * Makes the stereo image wider than the phone. Each ear hears both speakers, which pulls everything
+ * towards the middle. This feeds the difference between the channels back with the delay that the
+ * sound needs from one ear to the other, and so cancels part of what reaches the wrong ear.
+ */
+class Widener {
+  public:
+    void configure(int width, float rate) {
+        mGain = 0.8f * std::clamp(width, 0, 100) / 100.0f;
+        /* Head shadow: less high treble reaches the far ear. Adds about 27 us of delay. */
+        mShadow = 1.0f - expf(-2.0f * (float)M_PI * 6000.0f / rate);
+        /* Leaves the bass alone, which has no direction but would cost a lot of level. */
+        mBass = 1.0f - expf(-2.0f * (float)M_PI * 250.0f / rate);
+        std::fill(std::begin(mDelay), std::end(mDelay), 0.0f);
+        mPos = 0;
+        mShadowState = mBassState = 0;
+    }
+
+    void run(float* frame) {
+        if (mGain <= 0) return;
+        const float side = 0.5f * (frame[0] - frame[1]);
+        mShadowState += mShadow * (mDelay[mPos] - mShadowState);
+        const float echo = mGain * mShadowState;
+        mDelay[mPos] = side + echo;
+        mPos = mPos + 1 == std::size(mDelay) ? 0 : mPos + 1;
+        mBassState += mBass * (echo - mBassState);
+        const float added = echo - mBassState;
+        frame[0] += added;
+        frame[1] -= added;
+    }
+
+    void flush() {
+        if (!(fabsf(mShadowState) > 1e-15f)) mShadowState = 0;
+        if (!(fabsf(mBassState) > 1e-15f)) mBassState = 0;
+        for (float& d : mDelay) {
+            if (!(fabsf(d) > 1e-15f)) d = 0;
+        }
+    }
+
+  private:
+    float mGain = 0;
+    float mShadow = 1;
+    float mBass = 1;
+    float mShadowState = 0;
+    float mBassState = 0;
+    float mDelay[4] = {}; /* 83 us at 48 kHz */
+    size_t mPos = 0;
+};
+
 /* Peak limiter for both channels together, so that the stereo image stays in place. */
 class Limiter {
   public:
@@ -141,17 +192,19 @@ struct State {
     bool active = false;
     bool match = true;
     bool swapped = false;
+    int width = 0;
 
     bool operator==(const State& o) const {
-        return active == o.active && match == o.match && swapped == o.swapped;
+        return active == o.active && match == o.match && swapped == o.swapped &&
+               width == o.width;
     }
 };
 
 /* One per output stream: 16 bit, 48 kHz, stereo. */
 class SpeakerTune {
   public:
-    /* True while the channels are swapped because the phone is turned around. */
-    static inline std::atomic<bool> sSwapped{false};
+    /* How far the screen is turned, in degrees. */
+    static inline std::atomic<int> sRotation{0};
 
     const State& state() const { return mState; }
 
@@ -162,6 +215,8 @@ class SpeakerTune {
     const int16_t* process(const int16_t* in, size_t frames, bool speaker) {
         if (!mStarted || mFramesToModeCheck <= frames) {
             mMode = property_get_int32("debug.speakertune.mode", 0);
+            const int width = property_get_int32("debug.speakertune.width", -1);
+            mWidth = width < 0 ? kWidth : std::min(width, 100);
             mFramesToModeCheck = kSampleRate / 4;
         } else {
             mFramesToModeCheck -= frames;
@@ -170,7 +225,10 @@ class SpeakerTune {
         State target;
         target.active = speaker && mMode != 1;
         target.match = mMode != 2;
-        target.swapped = sSwapped.load(std::memory_order_relaxed);
+        const int rotation = sRotation.load(std::memory_order_relaxed);
+        /* The stock HAL swaps the two channels at 270 degrees, after this correction. */
+        target.swapped = rotation == 270;
+        target.width = rotation == 90 || rotation == 270 ? mWidth : 0;
         if (!mStarted) {
             /* Playback begins, so nothing has to be faded. */
             mStarted = true;
@@ -199,6 +257,7 @@ class SpeakerTune {
                 mOut[i * kChannels + c] = std::clamp<long>(y, INT16_MIN, INT16_MAX);
             }
         }
+        mWidener.flush();
         for (size_t c = 0; c < kChannels; c++) {
             for (auto& f : mLowCut[c]) f.flush();
             for (auto& f : mSpeaker[c]) f.flush();
@@ -211,6 +270,7 @@ class SpeakerTune {
     static constexpr float kFadeStep = 1000.0f / (kSampleRate * kFadeMs);
 
     void correct(float* x) {
+        mWidener.run(x);
         for (size_t c = 0; c < kChannels; c++) {
             float y = x[c] * mGain;
             for (auto& f : mLowCut[c]) y = f.run(y);
@@ -224,6 +284,7 @@ class SpeakerTune {
     void apply(const State& next) {
         mState = next;
         mGain = dbToGain(kGainDb);
+        mWidener.configure(next.width, kSampleRate);
         for (size_t c = 0; c < kChannels; c++) {
             const size_t side = next.swapped ? 1 - c : c;
             mLowCut[c][0].setHighPass(kLowCutHz[side], 0.541f, kSampleRate);
@@ -245,10 +306,12 @@ class SpeakerTune {
 
     bool mStarted = false;
     int mMode = 0;
+    int mWidth = 0;
     size_t mFramesToModeCheck = 0;
     State mState;
     float mFade = 1;
     float mGain = 1;
+    Widener mWidener;
     Biquad mLowCut[kChannels][2];
     Biquad mSpeaker[kChannels][std::size(kSpeakerBands[0])];
     Biquad mEq[kChannels][std::size(kEqBands)];
